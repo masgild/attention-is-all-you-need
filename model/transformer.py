@@ -64,6 +64,10 @@ class MultiHeadAttention(Module):
     
     def __init__(self, d_model, num_heads, use_mask=False):
         super().__init__()
+        if d_model <= 0 or num_heads <= 0:
+            raise ValueError("d_model and num_heads must be positive")
+        if d_model % num_heads != 0:
+            raise ValueError("d_model must be divisible by num_heads")
         self.d_model = d_model
         self.num_heads = num_heads
         self.use_mask = use_mask

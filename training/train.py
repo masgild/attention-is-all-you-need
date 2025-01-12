@@ -3,6 +3,7 @@ from torch.optim.lr_scheduler import ReduceLROnPlateau
 from accelerate import Accelerator
 from datasets import Dataset
 from models import Transformer, DataloaderProvider
+from sequence_objective import shift_targets
 from tokenizers import Tokenizer
 import config
 import os
@@ -79,11 +80,12 @@ def train_epoch(model, train_dataloader, optimizer, loss_function, sheduler, acc
         targets = batch['targets']
         
         optimizer.zero_grad()
-        predictions = model(sources, targets[:, :-1]) 
+        decoder_inputs, labels = shift_targets(targets)
+        predictions = model(sources, decoder_inputs)
         
         B, S, C = predictions.shape
         
-        loss = loss_function(predictions.reshape(-1, C), targets[:, 1:].reshape(-1))
+        loss = loss_function(predictions.reshape(-1, C), labels.reshape(-1))
         #loss.backward()
         accelerator.backward(loss)
         optimizer.step()

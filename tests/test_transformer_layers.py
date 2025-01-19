@@ -4,7 +4,7 @@ import unittest
 import torch
 from torch.nn import functional as F
 
-from training.models.transformer import MultiHeadAttention
+from training.models.transformer import MultiHeadAttention, PositionalEncoding
 
 
 class AttentionGeometryTests(unittest.TestCase):
@@ -45,3 +45,16 @@ class AttentionGeometryTests(unittest.TestCase):
                 actual_grads = torch.autograd.grad(result.square().sum(), inputs)
                 for actual, expected in zip(actual_grads, expected_grads):
                     torch.testing.assert_close(actual, expected)
+
+
+
+class PositionalEncodingTests(unittest.TestCase):
+    def test_positions_vary_along_the_sequence_and_are_shared_across_the_batch(self):
+        encoder = PositionalEncoding(d_model=8, dropout=0.0)
+
+        output = encoder(torch.zeros(2, 4, 8))
+
+        torch.testing.assert_close(output[0], output[1])
+        torch.testing.assert_close(output[0, 0], torch.tensor([0., 1.] * 4))
+        torch.testing.assert_close(output[0, 1, :2], torch.tensor([math.sin(1), math.cos(1)]))
+        self.assertFalse(torch.equal(output[0, 0], output[0, 1]))

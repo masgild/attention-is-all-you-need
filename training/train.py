@@ -4,7 +4,7 @@ from torch.optim.lr_scheduler import ReduceLROnPlateau
 from accelerate import Accelerator
 from datasets import Dataset
 from models import Transformer, DataloaderProvider
-from sequence_objective import shift_targets
+from sequence_objective import calculate_validation_loss, shift_targets
 from tokenizers import Tokenizer
 import config
 import os
@@ -78,27 +78,6 @@ if resume:
     last_batch = metadata["batch"]
     skipped_dataloader = accelerator.skip_first_batches(train_dataloader, last_batch)
 
-
-def calculate_validation_loss(model, validation_dataloader, loss_function):
-    model.eval()
-    validation_loss = 0
-    num_batches = 0
-
-    with torch.no_grad():
-        for batch in validation_dataloader:
-            sources = batch['sources'].to(model.device)
-            targets = batch['targets'].to(model.device)
-
-            decoder_inputs, labels = shift_targets(targets)
-            predictions = model(sources, decoder_inputs)
-            B, S, C = predictions.shape
-
-            loss = loss_function(predictions.reshape(-1, C), labels.reshape(-1))
-            validation_loss += loss.item()
-            num_batches += 1
-
-    avg_validation_loss = validation_loss / num_batches
-    return avg_validation_loss
 
 def train_epoch(model, train_dataloader, optimizer, loss_function, sheduler, accelerator):
     model.train()

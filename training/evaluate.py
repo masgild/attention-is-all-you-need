@@ -28,6 +28,7 @@ model = Transformer(
     seed=config.SEED)
 model = accelerator.prepare(model)
 accelerator.load_state(output_dir)
+model = accelerator.unwrap_model(model)
 max_length = 50
 
 # Load the tokenizer
@@ -35,35 +36,12 @@ max_length = 50
 # Function to predict output from input text
 def predict(input_text):
     with torch.no_grad():
-        model.eval()
-
-            # Tokenize the input text
-
         tokens = tokenizer.encode(input_text).ids
-        sources = [sos] + tokens + [end]
-        targets = [sos]
-        torch_sources_tokens = torch.tensor(sources, dtype=torch.long).unsqueeze(0).to(model.device)
-
-        for i in range(max_length):
-            # Prepare the current output tensor
-            torch_targets_tokens = torch.tensor(targets, dtype=torch.long).unsqueeze(0).to(model.device)
-
-            # Forward pass through the model
-            logits = model(torch_sources_tokens, torch_targets_tokens)
-
-            # Get the token with the highest probability
-            next_token = torch.argmax(logits[:, -1, :], dim=-1).item()
-            # Append the token to the output
-            targets.append(next_token)
-
-            # Stop if `[END]` token is generated
-            if next_token == end:
-                break
-
-        # Decode the output tokens
-        output_text = tokenizer.decode(targets)
+        source = torch.tensor([[sos, *tokens, end]], dtype=torch.long, device=accelerator.device)
+        targets = model.generate(source, max_length=max_length, start_token=sos, end_token=end)[0].tolist()
         print(targets)
-        return output_text
+        return tokenizer.decode(targets)
+
 
 # Test the with some input
 input_text = "The push comes as the country's Highway Trust Fund, financed with taxes Americans pay at the gas pump, is broke."

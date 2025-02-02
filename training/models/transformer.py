@@ -223,7 +223,9 @@ class Transformer(Module):
         enc_out, source_padding_mask = self._encode(source)
 
         batch_size = source.size(0)
-        generated = torch.full((batch_size, 1), start_token, dtype=torch.long, device=self.device)
+        generated = torch.full((batch_size, 1), start_token, dtype=torch.long, device=source.device)
+        finished = torch.zeros_like(generated, dtype=torch.bool)
+        padding_token = self.pad_token if self.pad_token is not None else end_token
 
         for _ in range(max_length):
             dec_out = self.target_embedding(generated)
@@ -232,10 +234,12 @@ class Transformer(Module):
 
             logits = self.linear(dec_out[:, -1, :])
             next_token = torch.argmax(logits, dim=-1, keepdim=True)
+            next_token = next_token.masked_fill(finished, padding_token)
 
             generated = torch.cat([generated, next_token], dim=1)
+            finished |= next_token.eq(end_token)
 
-            if (next_token == end_token).all():
+            if finished.all():
                 break
 
         return generated

@@ -44,7 +44,7 @@ class MultiHeadAttention(Module):
 
         self.softmax = nn.Softmax(dim=-1)
 
-    def forward(self, q, k, v):
+    def forward(self, q, k, v, key_padding_mask=None):
         q = self.w_q(q)  # (batch_size, sec_len, d_model) @ (d_model, d_model) = (batch_size, sec_len, d_model)
         k = self.w_k(k)
         v = self.w_v(v)
@@ -57,13 +57,21 @@ class MultiHeadAttention(Module):
         rel = q_heads @ k_heads.transpose(-2, -1)
         rel = rel * (self.head_size ** -0.5)
 
+        mask = None
+        if key_padding_mask is not None:
+            mask = key_padding_mask[:, None, None, :]
         if self.use_mask:
-            sec_len = rel.size(-1)
-            mask = torch.tril(torch.ones((sec_len, sec_len), requires_grad=False)).to(self.device)
-            mask = mask.unsqueeze(0).unsqueeze(0)
-            rel = torch.masked_fill(rel, mask == 0, float('-inf'))
+            causal_mask = torch.ones(rel.shape[-2:], dtype=torch.bool, device=rel.device).triu(diagonal=1)
+            mask = causal_mask if mask is None else mask | causal_mask
 
+        if mask is not None:
+            rel = rel.masked_fill(mask, float('-inf'))
+            if key_padding_mask is not None:
+                # Keep softmax finite when a query has no keys to attend to.
+                rel = rel.masked_fill(mask.all(dim=-1, keepdim=True), 0.0)
         value_weights = self.softmax(rel)
+        if key_padding_mask is not None:
+            value_weights = value_weights.masked_fill(mask, 0.0)
 
         # (batch_size, num_heads, sec_len1, sec_len2) @ (batch_size, num_heads, sec_len2, head_size) = (batch_size, num_heads, sec_len1, head_size)
         attn_heads = value_weights @ v_heads
@@ -100,8 +108,8 @@ class EncoderLayer(Module):
         self.dropout_2 = nn.Dropout(p=dropout_rate)
         self.layer_norm_2 = nn.LayerNorm(d_model)
 
-    def forward(self, x):
-        att_out = self.attention(x, x, x)
+    def forward(self, x, source_padding_mask=None):
+        att_out = self.attention(x, x, x, key_padding_mask=source_padding_mask)
         x = self.layer_norm_1(x + self.dropout_1(att_out))
 
         ffn_out = self.ffn(x)
@@ -126,11 +134,11 @@ class DecoderLayer(Module):
         self.dropout_3 = nn.Dropout(p=dropout_rate)
         self.layer_norm_3 = nn.LayerNorm(d_model)
 
-    def forward(self, x, enc_out):
+    def forward(self, x, enc_out, source_padding_mask=None):
         att_out = self.attention(x, x, x)
         x = self.layer_norm_1(x + self.dropout_1(att_out))
 
-        enc_att_out = self.enc_attention(q=x, k=enc_out, v=enc_out)
+        enc_att_out = self.enc_attention(q=x, k=enc_out, v=enc_out, key_padding_mask=source_padding_mask)
         x = self.layer_norm_2(x + self.dropout_2(enc_att_out))
 
         fnn_out = self.ffn(x)
@@ -182,6 +190,7 @@ class Transformer(Module):
                                           pad_token=pad_token)
         self.target_embedding = Embedding(vocab_size, d_model, dropout_rate=dropout_rate, max_seq_len=max_seq_len,
                                           pad_token=pad_token)
+        self.pad_token = self.source_embedding.embedding.padding_idx
 
         self.encoder_stack = nn.ModuleList([EncoderLayer(d_model, d_ff, num_heads, dropout_rate) for _ in range(N)])
         self.decoder_stack = nn.ModuleList([DecoderLayer(d_model, d_ff, num_heads, dropout_rate) for _ in range(N)])
@@ -192,24 +201,26 @@ class Transformer(Module):
 
         torch.seed()
 
-    def forward(self, source, target):
-
+    def _encode(self, source):
+        source_padding_mask = source.eq(self.pad_token) if self.pad_token is not None else None
         enc_out = self.source_embedding(source)
         for encoder_layer in self.encoder_stack:
-            enc_out = encoder_layer(enc_out)
+            enc_out = encoder_layer(enc_out, source_padding_mask)
+        return enc_out, source_padding_mask
+
+    def forward(self, source, target):
+        enc_out, source_padding_mask = self._encode(source)
 
         dec_out = self.target_embedding(target)
         for decoder_layer in self.decoder_stack:
-            dec_out = decoder_layer(dec_out, enc_out)
+            dec_out = decoder_layer(dec_out, enc_out, source_padding_mask)
 
         return self.linear(dec_out)
 
     def generate(self, source, max_length, start_token, end_token):
         self.eval()
 
-        enc_out = self.source_embedding(source)
-        for encoder_layer in self.encoder_stack:
-            enc_out = encoder_layer(enc_out)
+        enc_out, source_padding_mask = self._encode(source)
 
         batch_size = source.size(0)
         generated = torch.full((batch_size, 1), start_token, dtype=torch.long, device=self.device)
@@ -217,7 +228,7 @@ class Transformer(Module):
         for _ in range(max_length):
             dec_out = self.target_embedding(generated)
             for decoder_layer in self.decoder_stack:
-                dec_out = decoder_layer(dec_out, enc_out)
+                dec_out = decoder_layer(dec_out, enc_out, source_padding_mask)
 
             logits = self.linear(dec_out[:, -1, :])
             next_token = torch.argmax(logits, dim=-1, keepdim=True)

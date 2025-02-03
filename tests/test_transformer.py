@@ -2,7 +2,7 @@ import unittest
 
 import torch
 
-from training.models.transformer import MultiHeadAttention, Transformer
+from training.models.transformer import Embedding, MultiHeadAttention, Transformer
 
 
 class TransformerAttentionTests(unittest.TestCase):
@@ -57,3 +57,17 @@ class TransformerGenerationTests(unittest.TestCase):
         generated = model.generate(source, max_length=5, start_token=1, end_token=2)
 
         torch.testing.assert_close(generated, torch.tensor([[1, 2, 3, 3], [1, 4, 6, 2]]))
+
+
+class TransformerEmbeddingTests(unittest.TestCase):
+    @torch.no_grad()
+    def test_zero_dropout_matches_between_training_and_evaluation(self):
+        embedding = Embedding(vocab_size=16, d_model=8, dropout_rate=0.0)
+        tokens = torch.tensor([[1, 5, 6, 7, 8, 2]])
+
+        embedding.train()
+        training_output = embedding(tokens)
+        embedding.eval()
+        eval_output = embedding(tokens)
+
+        torch.testing.assert_close(training_output, eval_output, rtol=0, atol=0)

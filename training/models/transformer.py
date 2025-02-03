@@ -167,13 +167,10 @@ class Embedding(Module):
     def __init__(self, vocab_size, d_model, dropout_rate=0.1, pad_token=3, max_seq_len=1000):
         super().__init__()
         self.embedding = nn.Embedding(vocab_size, d_model, pad_token)
-        self.dropout = nn.Dropout(dropout_rate)
-        self.pos_enc = PositionalEncoding(d_model, 0.1, max_seq_len)
+        self.pos_enc = PositionalEncoding(d_model, dropout=dropout_rate, max_len=max_seq_len)
 
     def forward(self, x):
-        emb_out = self.embedding(x)  # (batch, sequence, embedding)
-        emb_out = self.pos_enc(emb_out)
-        return self.dropout(emb_out)
+        return self.pos_enc(self.embedding(x))
 
 
 class Transformer(Module):
